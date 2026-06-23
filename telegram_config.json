@@ -1,0 +1,28 @@
+{
+  "telegramBotToken": "8984272808:AAGKES3oDMt4pqRsHJlqAqe6vElKy6mTNuk",
+  "telegramChatId": "5569487012",
+  "autoTraderEnabled": false,
+  "autoTraderLotSize": 0.1,
+  "allowedAutoSymbols": [
+    "XAUUSD",
+    "EURUSD",
+    "USDJPY",
+    "BTCUSD",
+    "DXY"
+  ],
+  "allowedAutoTimeframes": [
+    "5m",
+    "15m",
+    "30m"
+  ],
+  "mt5Login": "107893547",
+  "mt5Server": "MetaQuotes-Demo",
+  "localRestUrl": "https://ongoing-employee-drift.ngrok-free.dev",
+  "whitelistedUsers": [],
+  "signalChannels": [],
+  "mt5Password": "Melek.1221",
+  "isDemo": true,
+  "customBalance": 1000,
+  "customLeverage": 500,
+  "appBaseUrl": "http://localhost:3000"
+}

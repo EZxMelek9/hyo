@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ENQOPAZYON Pro v4.2.0 - Stable</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { gold: '#FFD700', 'bento-bg': '#0A0B0E', 'bento-card': '#14161C' },
+                    fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0A0B0E; color: #D1D5DB; font-family: 'Inter', sans-serif; overflow-x: hidden; }
+        .chart-container { height: 500px; width: 100%; position: relative; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        .live-pulse { animation: pulse 2s infinite; }
+    </style>
+</head>
+<body class="p-2 lg:p-4 min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="flex flex-col lg:flex-row items-center justify-between mb-4 border-b border-gray-800 pb-3 gap-4">
+        <div class="flex items-center gap-4 w-full lg:w-auto">
+            <div class="w-10 h-10 bg-gold rounded-lg flex items-center justify-center shadow-[0_0_15px_rgba(255,215,0,0.3)]">
+                <svg class="w-6 h-6 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+            </div>
+            <div>
+                <h1 class="text-xl font-black text-white italic uppercase">ENQOPAZYON <span class="text-gold">Ichimoku</span></h1>
+                <p class="text-[10px] uppercase tracking-widest text-gray-500">Advanced Trading Matrix</p>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-center lg:justify-end gap-6 w-full">
+            <div class="flex flex-col items-center">
+                <p class="text-[9px] text-gray-500 font-bold uppercase mb-1">Select Pair</p>
+                <div id="pair-selector" class="flex bg-gray-900 p-1 rounded border border-gray-800 gap-1">
+                    <!-- Buttons injected by JS -->
+                </div>
+            </div>
+            <div class="text-center lg:text-right min-w-[120px]">
+                <p id="pair-name" class="text-[10px] text-gray-500 font-bold">PAXG/USD</p>
+                <p id="price-display" class="text-2xl font-mono text-gold">$0.00</p>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <div class="flex-1 grid grid-cols-12 gap-4">
+        <!-- Sidebar -->
+        <div class="col-span-12 lg:col-span-3 space-y-4 order-2 lg:order-1">
+            <div class="bg-bento-card border border-gray-800 rounded-xl p-4 shadow-xl">
+                <h2 class="text-[10px] font-black text-gray-500 uppercase tracking-widest border-b border-gray-800 pb-2 mb-4">Wave Projection</h2>
+                <div id="wave-container" class="space-y-2">
+                    <!-- Waves injected by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Chart -->
+        <div class="col-span-12 lg:col-span-9 bg-bento-card border border-gray-800 rounded-xl relative flex flex-col shadow-2xl order-1 lg:order-2 overflow-hidden">
+            <div class="absolute top-4 left-0 right-0 z-10 flex justify-center pointer-events-none">
+                <div class="flex items-center gap-2 px-3 py-1 bg-black/60 backdrop-blur-md rounded-full border border-white/5 pointer-events-auto">
+                    <div id="status-dot" class="w-2 h-2 rounded-full bg-emerald-500"></div>
+                    <span id="status-text" class="text-[9px] font-black tracking-widest text-gray-400">LIVE</span>
+                </div>
+            </div>
+            <div id="tv-chart" class="chart-container"></div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="mt-4 py-4 border-t border-gray-800 flex flex-col lg:flex-row justify-between items-center gap-4 text-[9px] tracking-widest text-gray-500 font-black uppercase">
+        <div class="flex flex-col lg:flex-row items-center gap-4 lg:gap-8">
+            <div class="flex items-center gap-4">
+                <span>© 2026 ENQOPAZYON ICHIMOKU</span>
+                <span class="hidden sm:inline">|</span>
+                <span class="hidden sm:inline text-gray-700">ALL RIGHTS RESERVED</span>
+            </div>
+            <div class="flex items-center gap-2 px-3 py-1 bg-white/5 rounded-lg border border-white/5">
+                <span class="text-gray-600">POWERED BY</span>
+                <span class="text-gold font-sans font-bold italic tracking-normal">ሜሌክ ENQOPAZYON</span>
+            </div>
+        </div>
+        <div class="bg-black/40 px-4 py-1.5 rounded-full border border-gray-800 flex items-center gap-2">
+            <span class="text-emerald-500 flex items-center gap-2"><div class="w-1 h-1 bg-emerald-500 rounded-full live-pulse"></div> SYSTEM ACTIVE</span>
+            <span id="utc-clock" class="text-gold font-mono ml-4">--:--:-- UTC</span>
+            <span class="text-white ml-2">v4.2.0</span>
+        </div>
+    </footer>
+
+    <script>
+        const PAIRS = ['PAXGUSDT', 'BTCUSDT', 'ETHUSDT'];
+        let currentPair = 'PAXGUSDT';
+        let chart, candleSeries, tenkanSeries, kijunSeries, spanASeries, spanBSeries;
+
+        function initUI() {
+            const container = document.getElementById('pair-selector');
+            PAIRS.forEach(p => {
+                const btn = document.createElement('button');
+                btn.innerText = p.replace('USDT', '');
+                btn.className = `px-3 py-1 rounded text-[10px] font-bold transition-all ${p === currentPair ? 'bg-white text-black' : 'text-gray-500 hover:text-white'}`;
+                btn.onclick = () => { currentPair = p; document.getElementById('pair-name').innerText = p + '/USD'; initUI(); updateData(); };
+                container.appendChild(btn);
+            });
+        }
+
+        function initChart() {
+            const chartElement = document.getElementById('tv-chart');
+            chart = LightweightCharts.createChart(chartElement, {
+                layout: { backgroundColor: '#14161C', textColor: '#4b5563', fontSize: 10 },
+                grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(30, 41, 59, 0.2)' } },
+                rightPriceScale: { borderColor: 'rgba(30, 41, 59, 0.5)' },
+                timeScale: { borderColor: 'rgba(30, 41, 59, 0.5)' },
+            });
+
+            candleSeries = chart.addCandlestickSeries({ upColor: '#FFD700', downColor: '#ef4444', borderVisible: false, wickUpColor: '#FFD700', wickDownColor: '#ef4444' });
+            tenkanSeries = chart.addLineSeries({ color: '#60a5fa', lineWidth: 1, priceLineVisible: false });
+            kijunSeries = chart.addLineSeries({ color: '#c084fc', lineWidth: 1, priceLineVisible: false });
+            spanASeries = chart.addLineSeries({ color: '#10b981', lineWidth: 1, lineStyle: 2, priceLineVisible: false });
+            spanBSeries = chart.addLineSeries({ color: '#ef4444', lineWidth: 1, lineStyle: 2, priceLineVisible: false });
+            
+            new ResizeObserver(() => chart.resize(chartElement.offsetWidth, chartElement.offsetHeight)).observe(chartElement);
+        }
+
+        async function updateData(isBg = false) {
+            const statusDot = document.getElementById('status-dot');
+            const statusText = document.getElementById('status-text');
+            if(isBg) { statusDot.classList.add('live-pulse'); statusText.innerText = 'REFRESHING'; statusText.classList.add('text-gold'); }
+
+            try {
+                const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${currentPair}&interval=30m&limit=150`);
+                const data = await res.json();
+                const candles = data.map(d => ({ time: d[0]/1000, open: parseFloat(d[1]), high: parseFloat(d[2]), low: parseFloat(d[3]), close: parseFloat(d[4]) }));
+
+                candleSeries.setData(candles);
+                
+                // Ichimoku logic
+                const tenkan = [], kijun = [], spanA = [], spanB = [];
+                for(let i=0; i<candles.length; i++) {
+                    const hl = (len, idx) => {
+                        let h = -Infinity, l = Infinity;
+                        for(let j=Math.max(0, idx-len+1); j<=idx; j++) { h=Math.max(h, candles[j].high); l=Math.min(l, candles[j].low); }
+                        return { h, l };
+                    };
+                    const t = hl(9, i), k = hl(26, i);
+                    tenkan.push({ time: candles[i].time, value: (t.h+t.l)/2 });
+                    kijun.push({ time: candles[i].time, value: (k.h+k.l)/2 });
+
+                    // Cloud (shifted 26)
+                    const futureTime = candles[i].time + 26 * 30 * 60;
+                    const h9 = hl(9, i), h26 = hl(26, i), h52 = hl(52, i);
+                    spanA.push({ time: futureTime, value: ((h9.h+h9.l)/2 + (h26.h+h26.l)/2)/2 });
+                    spanB.push({ time: futureTime, value: (h52.h+h52.l)/2 });
+                }
+
+                tenkanSeries.setData(tenkan);
+                kijunSeries.setData(kijun);
+                spanASeries.setData(spanA);
+                spanBSeries.setData(spanB);
+
+                const last = candles[candles.length-1];
+                document.getElementById('price-display').innerText = '$' + last.close.toLocaleString(undefined, {minimumFractionDigits: 2});
+                document.getElementById('utc-clock').innerText = new Date().toLocaleTimeString() + ' UTC';
+
+                // Waves
+                const hB = Math.max(...candles.slice(-26).map(x=>x.high));
+                const lA = Math.min(...candles.slice(-52,-26).map(x=>x.low));
+                const targets = { n: last.close+(hB-lA), v: hB+(hB-last.close), e: hB+(hB-lA) };
+                document.getElementById('wave-container').innerHTML = `
+                    <div class="p-2 border border-gray-800 bg-black/20 flex justify-between items-center rounded">
+                        <span class="text-[8px] font-bold text-blue-400">N-TARGET</span><span class="text-xs font-mono font-bold">$${targets.n.toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                    </div>
+                    <div class="p-2 border border-gray-800 bg-black/20 flex justify-between items-center rounded">
+                        <span class="text-[8px] font-bold text-purple-400">V-TARGET</span><span class="text-xs font-mono font-bold">$${targets.v.toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                    </div>
+                    <div class="p-2 border border-gray-800 bg-black/20 flex justify-between items-center rounded">
+                        <span class="text-[8px] font-bold text-orange-400">E-TARGET</span><span class="text-xs font-mono font-bold">$${targets.e.toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                    </div>
+                `;
+            } catch(e) {}
+            
+            if(isBg) { setTimeout(() => { statusDot.classList.remove('live-pulse'); statusText.innerText='LIVE'; statusText.classList.remove('text-gold'); }, 1000); }
+        }
+
+        initUI();
+        initChart();
+        updateData();
+        setInterval(() => updateData(true), 15000);
+    </script>
+</body>
+</html>

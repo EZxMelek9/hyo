@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="am" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ENQOPAZYON Matrix v6.0.0 - Ultimate Equilibrium</title>
+    
+    <!-- Dependencies -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: { gold: '#FFD700', 'bento-bg': '#0A0B0E', 'bento-card': '#14161C' },
+                    fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { background-color: #0A0B0E; color: #D1D5DB; margin:0; padding:0; font-family: 'Inter', sans-serif; overflow-x: hidden; }
+        .animate-gold-pulse { animation: gold-pulse 2s infinite; }
+        @keyframes gold-pulse { 0%, 100% { box-shadow: 0 0 5px rgba(255, 215, 0, 0.2); } 50% { box-shadow: 0 0 20px rgba(255, 215, 0, 0.5); } }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        const { ComposedChart, Line, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine } = Recharts;
+
+        const Icon = ({ name, className }) => <i data-lucide={name} className={className}></i>;
+
+        const BINANCE_ENDPOINTS = [
+            'https://api.binance.com/api/v3/klines',
+            'https://api1.binance.com/api/v3/klines',
+            'https://api2.binance.com/api/v3/klines'
+        ];
+
+        const fetchWithRetry = async (symbol, interval, retryIndex = 0) => {
+            try {
+                const url = `${BINANCE_ENDPOINTS[retryIndex]}?symbol=${symbol}&interval=${interval}&limit=150`;
+                const r = await fetch(url);
+                if (!r.ok) throw new Error(r.status);
+                const d = await r.json();
+                return d.map(x => ({ time: x[0], high: parseFloat(x[2]), low: parseFloat(x[3]), close: parseFloat(x[4]) }));
+            } catch (e) {
+                if (retryIndex < BINANCE_ENDPOINTS.length - 1) return fetchWithRetry(symbol, interval, retryIndex + 1);
+                throw e;
+            }
+        };
+
+        const calculateAll = (data, index) => {
+            const getHL = (len, idx) => {
+                const s = Math.max(0, idx - len + 1);
+                let h = -Infinity, l = Infinity;
+                for (let i = s; i <= idx; i++) {
+                    if (!data[i]) continue;
+                    h = Math.max(h, data[i].high); l = Math.min(l, data[i].low);
+                }
+                return { h, l };
+            };
+
+            const tV = getHL(9, index), kV = getHL(26, index);
+            const tenkan = tV.h !== -Infinity ? (tV.h + tV.l) / 2 : null;
+            const kijun = kV.h !== -Infinity ? (kV.h + kV.l) / 2 : null;
+
+            let sa = null, sb = null;
+            const p = index - 26;
+            if (p >= 0) {
+                const pt = getHL(9, p), pk = getHL(26, p), psb = getHL(52, p);
+                if (pt.h !== -Infinity && pk.h !== -Infinity) sa = ((pt.h+pt.l)/2 + (pk.h+pk.l)/2)/2;
+                if (psb.h !== -Infinity) sb = (psb.h + psb.l)/2;
+            }
+
+            const equilibrium = (tenkan && kijun && sa && sb) ? (tenkan + kijun + sa + sb) / 4 : null;
+            const deviation = (equilibrium && data[index]) ? ((data[index].close - equilibrium) / equilibrium) * 100 : 0;
+            
+            // Convergence (Simplified StdDev)
+            let convergence = 0;
+            if (tenkan && kijun && sa && sb) {
+                const avg = (tenkan + kijun + sa + sb) / 4;
+                const dev = Math.sqrt([tenkan, kijun, sa, sb].map(v => Math.pow(v - avg, 2)).reduce((a,b)=>a+b,0)/4);
+                convergence = Math.max(0, 100 - (dev / avg * 1000));
+            }
+
+            return { tenkan, kijun, spanA: sa, spanB: sb, equilibrium, deviation, convergence };
+        };
+
+        const App = () => {
+            const [data, setData] = useState([]);
+            const [symbol, setSymbol] = useState('PAXGUSDT');
+            const [tf, setTf] = useState('30m');
+            const [loading, setLoading] = useState(true);
+            const [isRefreshing, setRefreshing] = useState(false);
+
+            const load = async (bg = false) => {
+                bg ? setRefreshing(true) : setLoading(true);
+                try {
+                    const res = await fetchWithRetry(symbol, tf);
+                    setData(res);
+                } catch (e) {
+                    console.error(e);
+                } finally {
+                    setLoading(false); setRefreshing(false);
+                }
+            };
+
+            useEffect(() => { load(); const i = setInterval(()=>load(true), 15000); return ()=>clearInterval(i); }, [symbol, tf]);
+            useEffect(() => { if(window.lucide) lucide.createIcons(); }, [data, loading]);
+
+            const chartData = useMemo(() => {
+                if(!data.length) return [];
+                const future = 26, lastT = data[data.length-1].time, step = 30*60000;
+                const full = [...data];
+                for(let i=1; i<=future; i++) full.push({ time: lastT + i*step, high: null, low: null, close: null });
+                return full.map((d, i) => ({
+                    ...d, ...calculateAll(full, i),
+                    label: new Date(d.time).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
+                })).slice(-78);
+            }, [data]);
+
+            const current = chartData[data.length - 1] || {};
+            const curPrice = data.length ? data[data.length-1].close : 0;
+
+            const targets = useMemo(() => {
+                if(data.length < 52) return { n:0,v:0,e:0, p:false, y:false };
+                const last = data[data.length-1].close;
+                const sB = data.slice(-26), sA = data.slice(-52, -26);
+                const hB = Math.max(...sB.map(x=>x.high)), lA = Math.min(...sA.map(x=>x.low));
+                
+                const p1 = data.slice(-13), p2 = data.slice(-26, -13);
+                const isP = Math.max(...p1.map(x=>x.high)) < Math.max(...p2.map(x=>x.high)) && Math.min(...p1.map(x=>x.low)) > Math.min(...p2.map(x=>x.low));
+                const isY = Math.max(...p1.map(x=>x.high)) > Math.max(...p2.map(x=>x.high)) && Math.min(...p1.map(x=>x.low)) < Math.min(...p2.map(x=>x.low));
+                
+                return { n: last+(hB-lA), v: hB+(hB-last), e: hB+(hB-lA), p: isP, y: isY };
+            }, [data]);
+
+            return (
+                <div className="flex flex-col min-h-screen bg-bento-bg text-gray-300 font-sans p-2 lg:p-4">
+                    <header className="flex flex-col lg:flex-row items-center justify-between mb-4 border-b border-gray-800 pb-3 gap-4">
+                        <div className="flex items-center gap-4">
+                            <div className="w-10 h-10 bg-gold rounded-lg flex items-center justify-center animate-gold-pulse shadow-lg">
+                                <Icon name="layout-dashboard" className="w-6 h-6 text-black" />
+                            </div>
+                            <div>
+                                <h1 className="text-xl font-bold text-white uppercase italic tracking-tighter">ENQOPAZYON <span className="text-gold">Matrix 6.0</span></h1>
+                                <p className="text-[10px] text-gray-500 font-black tracking-[0.3em]">OMNI-EQUILIBRIUM SYSTEM</p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-6">
+                            <div className="flex bg-gray-900 rounded p-1 border border-gray-800 gap-1">
+                                {['PAXGUSDT', 'BTCUSDT', 'ETHUSDT'].map(s => (
+                                    <button key={s} onClick={()=>setSymbol(s)} className={`px-3 py-1 rounded text-[9px] font-black uppercase transition-all ${symbol===s ? 'bg-white text-black' : 'text-gray-500 hover:text-white'}`}>{s.replace('USDT','')}</button>
+                                ))}
+                            </div>
+                            <div className="text-right">
+                                <p className="text-[10px] text-gray-500 font-bold uppercase">{symbol}/USD</p>
+                                <p className="text-2xl font-mono text-gold">${curPrice.toLocaleString(undefined, {minimumFractionDigits:2})}</p>
+                            </div>
+                            <button onClick={()=>load()} className="p-2 bg-gray-900 border border-gray-800 rounded-full text-gray-500 hover:text-gold">
+                                <Icon name="refresh-ccw" className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+                            </button>
+                        </div>
+                    </header>
+
+                    <div className="flex-1 grid grid-cols-12 gap-4">
+                        {/* Status Sidebar */}
+                        <div className="col-span-12 lg:col-span-3 space-y-4">
+                            <div className="bg-bento-card border border-gray-800 rounded-xl p-4 shadow-xl">
+                                <h2 className="text-[10px] font-black text-gray-500 uppercase tracking-widest border-b border-gray-800 pb-2 mb-4">Matrix Indicators</h2>
+                                <div className="space-y-4">
+                                    <div>
+                                        <p className="text-[9px] text-gray-600 font-black mb-1">CONVERGENCE QUALITY</p>
+                                        <div className="flex items-end gap-2 mb-1">
+                                            <span className="text-2xl font-mono font-bold text-white">{(current.convergence || 0).toFixed(1)}</span>
+                                            <span className="text-[10px] text-gray-600 mb-1.5 uppercase font-bold">Index</span>
+                                        </div>
+                                        <div className="h-1 bg-gray-900 rounded-full overflow-hidden">
+                                            <div className="h-full bg-gold transition-all duration-1000" style={{width: `${current.convergence || 0}%`}} />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div className="p-3 bg-black/40 border border-gray-800 rounded-lg">
+                                            <p className="text-[8px] text-gray-600 font-black uppercase mb-1">Omni-EQ</p>
+                                            <p className="text-xs font-mono font-bold text-white">${(current.equilibrium || 0).toFixed(2)}</p>
+                                        </div>
+                                        <div className="p-3 bg-black/40 border border-gray-800 rounded-lg">
+                                            <p className="text-[8px] text-gray-600 font-black uppercase mb-1">Deviation</p>
+                                            <p className={`text-xs font-mono font-bold ${Math.abs(current.deviation) > 2 ? 'text-rose-500' : 'text-emerald-500'}`}>{current.deviation?.toFixed(2)}%</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-bento-card border border-gray-800 rounded-xl p-4 shadow-xl">
+                                <h2 className="text-[10px] font-black text-gray-500 uppercase tracking-widest border-b border-gray-800 pb-2 mb-4">Wave Projection</h2>
+                                <div className="space-y-2">
+                                    {[{l:'N-IMPULSE',v:targets.n,c:'text-blue-400'},{l:'V-RECOVERY',v:targets.v,c:'text-purple-400'},{l:'E-EXPANSION',v:targets.e,c:'text-orange-400'}].map(x=>(
+                                        <div key={x.l} className="flex justify-between items-center p-2 border border-gray-800/50 rounded bg-black/20">
+                                            <span className="text-[8px] font-black">{x.l}</span>
+                                            <span className={`text-sm font-mono font-bold ${x.c}`}>${x.v.toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                                <div className={`mt-4 p-2 text-center rounded border border-dashed text-[10px] font-black tracking-widest ${targets.y ? 'border-rose-500 text-rose-500' : targets.p ? 'border-emerald-500 text-emerald-500' : 'border-gray-800 text-gray-600'}`}>
+                                    {targets.y ? 'Y-WAVE: BROADENING' : targets.p ? 'P-WAVE: SQUEEZING' : 'NEUTRAL MARKET'}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Integrated Chart */}
+                        <div className="col-span-12 lg:col-span-9 bg-bento-card border border-gray-800 rounded-xl relative shadow-2xl overflow-hidden min-h-[500px]">
+                            {loading && <div className="absolute inset-0 bg-black/90 z-50 flex items-center justify-center font-black text-gold animate-pulse tracking-[0.4em]">MATRIX-SYNC-ACTIVE</div>}
+                            <div className="absolute top-4 left-4 z-10 flex gap-4">
+                                <div className="px-3 py-1 bg-black/60 rounded-full border border-white/5 backdrop-blur flex items-center gap-2">
+                                    <div className={`w-2 h-2 rounded-full ${isRefreshing ? 'bg-gold animate-pulse' : 'bg-emerald-500'}`} />
+                                    <span className="text-[9px] font-black tracking-widest uppercase">{isRefreshing ? 'SYST-REFRESH' : 'SYST-LIVE'}</span>
+                                </div>
+                            </div>
+                            <div className="w-full h-full pt-16 pb-4 pr-4">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <ComposedChart data={chartData}>
+                                        <CartesianGrid stroke="#1e293b" vertical={false} strokeDasharray="3 3" opacity={0.2}/>
+                                        <XAxis dataKey="label" hide />
+                                        <YAxis domain={['auto','auto']} orientation="right" tick={{fill:'#4b5563', fontSize:9}} axisLine={false} tickLine={false} tickFormatter={v=>v.toLocaleString()}/>
+                                        <Tooltip contentStyle={{backgroundColor:'#0A0B0E', border:'none', fontSize:'10px', borderRadius:'8px'}} itemStyle={{padding:0}} labelStyle={{color:'#4b5563', marginBottom:4}} />
+                                        <Area type="monotone" dataKey={d => d.spanA > d.spanB ? [d.spanA, d.spanB] : [d.spanB, d.spanB]} fill="#10b981" fillOpacity={0.1} stroke="none" />
+                                        <Area type="monotone" dataKey={d => d.spanB > d.spanA ? [d.spanA, d.spanB] : [d.spanA, d.spanA]} fill="#ef4444" fillOpacity={0.1} stroke="none" />
+                                        <ReferenceLine y={curPrice} stroke="#FFD700" strokeDasharray="5 5" opacity={0.2} />
+                                        <Line type="monotone" dataKey="close" stroke="#FFD700" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+                                        <Line type="monotone" dataKey="equilibrium" stroke="#FFD700" strokeWidth={1} dot={false} strokeDasharray="3 3" opacity={0.5} />
+                                        <Line type="monotone" dataKey="tenkan" stroke="#60a5fa" strokeWidth={1} dot={false} opacity={0.4} />
+                                        <Line type="monotone" dataKey="kijun" stroke="#c084fc" strokeWidth={1.5} dot={false} />
+                                    </ComposedChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+                    </div>
+
+                    <footer className="mt-4 pt-4 border-t border-gray-800 flex justify-between items-center text-[9px] font-black text-gray-600 uppercase tracking-widest">
+                        <div className="flex items-center gap-6">
+                            <span>© 2026 ENQOPAZYON Matrix</span>
+                            <div className="px-3 py-1 bg-white/5 rounded border border-white/5 text-gold italic tracking-normal">ሜሌክ ENQOPAZYON</div>
+                        </div>
+                        <div className="flex gap-4 items-center bg-black/40 px-4 py-1.5 rounded-full border border-gray-800">
+                             <span className="text-emerald-500">SYSTEM STABLE v6.0</span>
+                             <span className="text-gray-800">|</span>
+                             <span className="text-gold font-mono">{new Date().toLocaleTimeString()} UTC</span>
+                        </div>
+                    </footer>
+                </div>
+            );
+        };
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>

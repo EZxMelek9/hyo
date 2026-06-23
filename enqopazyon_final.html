@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="am" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ENQOPAZYON Ichimoku v4.2.0 - Final Pro</title>
+    
+    <!-- Dependencies (React, Redux-style Recharts needs prop-types) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/prop-types/prop-types.min.js"></script>
+    <script src="https://unpkg.com/recharts/umd/Recharts.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        gold: '#FFD700',
+                        'bento-bg': '#0A0B0E',
+                        'bento-card': '#14161C'
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body { background-color: #0A0B0E; color: #D1D5DB; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        @keyframes gold-glow {
+            0%, 100% { box-shadow: 0 0 5px rgba(255, 215, 0, 0.2); }
+            50% { box-shadow: 0 0 20px rgba(255, 215, 0, 0.4); }
+        }
+        .glow-gold { animation: gold-glow 2s infinite; }
+        .recharts-cartesian-grid-horizontal line { stroke-opacity: 0.1; }
+        .recharts-active-dot { filter: drop-shadow(0 0 5px #FFD700); }
+    </style>
+</head>
+<body class="min-h-screen">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        const { 
+            ComposedChart, Line, Area, XAxis, YAxis, CartesianGrid, 
+            Tooltip, ResponsiveContainer, ReferenceLine 
+        } = Recharts;
+
+        // --- ICON COMPONENT ---
+        const Icon = ({ name, className }) => <i data-lucide={name} className={className}></i>;
+
+        // --- CALCULATION LOGIC ---
+        const calculateIchimoku = (data, index) => {
+            const getHL = (len, idx) => {
+                const s = Math.max(0, idx - len + 1);
+                let h = -Infinity, l = Infinity;
+                for (let i = s; i <= idx; i++) {
+                    if (!data[i]) continue;
+                    h = Math.max(h, data[i].high);
+                    l = Math.min(l, data[i].low);
+                }
+                return { h, l };
+            };
+
+            const t = getHL(9, index), k = getHL(26, index);
+            const tenkan = t.h !== -Infinity ? (t.h + t.l) / 2 : null;
+            const kijun = k.h !== -Infinity ? (k.h + k.l) / 2 : null;
+
+            let sa = null, sb = null;
+            const p = index - 26;
+            if (p >= 0) {
+                const pt = getHL(9, p), pk = getHL(26, p), psb = getHL(52, p);
+                if (pt.h !== -Infinity && pk.h !== -Infinity) sa = ((pt.h+pt.l)/2 + (pk.h+pk.l)/2)/2;
+                if (psb.h !== -Infinity) sb = (psb.h + psb.l)/2;
+            }
+            return { tenkan, kijun, spanA: sa, spanB: sb };
+        };
+
+        const calculateTargets = (data) => {
+            if (data.length < 52) return { n:0,v:0,e:0,p:0 };
+            const last = data[data.length-1].close;
+            const sB = data.slice(-26), sA = data.slice(-52, -26);
+            const hB = Math.max(...sB.map(x=>x.high)), lA = Math.min(...sA.map(x=>x.low));
+            return { n: last+(hB-lA), v: hB+(hB-last), e: hB+(hB-lA) };
+        };
+
+        // --- APP ---
+        const App = () => {
+            const [data, setData] = useState([]);
+            const [symbol, setSymbol] = useState('PAXGUSDT');
+            const [tf, setTf] = useState('30m');
+            const [refreshing, setRefreshing] = useState(false);
+
+            const fetchData = async (isBg = false) => {
+                isBg ? setRefreshing(true) : null;
+                try {
+                    const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${tf}&limit=150`);
+                    const json = await res.json();
+                    setData(json.map(d => ({
+                        time: d[0],
+                        high: parseFloat(d[2]),
+                        low: parseFloat(d[3]),
+                        close: parseFloat(d[4])
+                    })));
+                } catch(e) {} finally { setRefreshing(false); }
+            };
+
+            useEffect(() => { fetchData(); const i = setInterval(() => fetchData(true), 15000); return () => clearInterval(i); }, [symbol, tf]);
+            useEffect(() => { if(window.lucide) lucide.createIcons(); }, [data, refreshing]);
+
+            const chartData = useMemo(() => {
+                if(!data.length) return [];
+                const future = 26, lastT = data[data.length-1].time, step = 30*60000;
+                const full = [...data];
+                for(let i=1; i<=future; i++) full.push({ time: lastT + i*step, high: null, low: null, close: null });
+                return full.map((d, i) => ({
+                    ...d, ...calculateIchimoku(full, i),
+                    label: new Date(d.time).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
+                })).slice(-78);
+            }, [data]);
+
+            const curPrice = data.length ? data[data.length-1].close : 0;
+            const targets = useMemo(() => calculateTargets(data), [data]);
+            const yDom = useMemo(() => {
+                if(!chartData.length) return [0, 100];
+                const vals = chartData.flatMap(d => [d.close, d.tenkan, d.kijun, d.spanA, d.spanB]).filter(v => v);
+                return [Math.min(...vals)*0.998, Math.max(...vals)*1.002];
+            }, [chartData]);
+
+            return (
+                <div className="flex flex-col min-h-screen bg-bento-bg text-gray-300 p-2 lg:p-4">
+                    {/* Header */}
+                    <header className="flex flex-col lg:flex-row items-center justify-between mb-4 border-b border-gray-800 pb-3 gap-4">
+                        <div className="flex items-center gap-4 w-full lg:w-auto">
+                            <div className="w-10 h-10 bg-gold rounded-lg flex items-center justify-center shadow-lg glow-gold">
+                                <Icon name="layout-dashboard" className="w-6 h-6 text-black" />
+                            </div>
+                            <div>
+                                <h1 className="text-xl font-black text-white italic">ENQOPAZYON <span className="text-gold">Ichimoku</span></h1>
+                                <p className="text-[10px] uppercase tracking-widest text-gray-500">Equilibrium Real-Time Bot</p>
+                            </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center lg:justify-end gap-6 w-full lg:w-auto">
+                            <div id="pair-btns" className="flex bg-gray-900/50 p-1 rounded border border-gray-800 gap-1">
+                                {['PAXGUSDT', 'BTCUSDT', 'ETHUSDT'].map(s => (
+                                    <button key={s} onClick={() => setSymbol(s)} className={`px-3 py-1 rounded text-[9px] font-bold ${symbol===s?'bg-white text-black':'text-gray-500'}`}>{s.replace('USDT','')}</button>
+                                ))}
+                            </div>
+                            <div className="text-right">
+                                <p className="text-[10px] text-gray-500 font-bold uppercase">{symbol}/USD</p>
+                                <p className="text-2xl font-mono text-gold leading-none shadow-[0_0_10px_rgba(255,215,0,0.2)]">${curPrice.toLocaleString(undefined,{minimumFractionDigits:2})}</p>
+                            </div>
+                            <button onClick={()=>fetchData()} className="p-2 bg-gray-900 border border-gray-800 rounded-full text-gray-500 hover:text-gold transition-all"><Icon name="refresh-ccw" className={`w-4 h-4 ${refreshing?'animate-spin':''}`} /></button>
+                        </div>
+                    </header>
+
+                    {/* Content */}
+                    <div className="flex-1 grid grid-cols-12 gap-4">
+                        <div className="col-span-12 lg:col-span-3 space-y-4 order-2 lg:order-1">
+                            <div className="bg-bento-card border border-gray-800 rounded-xl p-4 shadow-2xl h-full flex flex-col">
+                                <h2 className="text-[10px] font-black text-gray-500 uppercase tracking-widest border-b border-gray-800 pb-2 mb-4">Wave Targets</h2>
+                                <div className="space-y-3 flex-1">
+                                    {[
+                                        { l:'N-IMPULSE', v:targets.n, c:'text-blue-400' },
+                                        { l:'V-RECOVERY', v:targets.v, c:'text-purple-400' },
+                                        { l:'E-EXPANSION', v:targets.e, c:'text-orange-400' }
+                                    ].map(i => (
+                                        <div key={i.l} className="p-3 bg-black/40 border border-gray-800 rounded flex justify-between items-center transform transition-all hover:scale-105">
+                                            <span className="text-[8px] font-black text-gray-500">{i.l}</span>
+                                            <span className={`text-sm font-mono font-bold ${i.c}`}>${i.v.toLocaleString(undefined,{minimumFractionDigits:2})}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="col-span-12 lg:col-span-9 bg-bento-card border border-gray-800 rounded-xl relative flex flex-col min-h-[500px] shadow-2xl overflow-hidden order-1 lg:order-2">
+                            <div className="absolute top-4 left-0 right-0 z-10 flex flex-col items-center gap-2 pointer-events-none">
+                                <div className="flex items-center gap-2 px-4 py-1.5 bg-black/80 backdrop-blur-md rounded-full border border-white/5 pointer-events-auto">
+                                    <div className={`w-2 h-2 rounded-full ${refreshing?'bg-gold animate-pulse shadow-[0_0_8px_#FFD700]':'bg-emerald-500 shadow-[0_0_8px_#10b981]'}`} />
+                                    <span className={`text-[10px] font-black tracking-widest ${refreshing?'text-gold':'text-gray-400'}`}>
+                                        {refreshing?'ENQ-SYNC-ACTIVE':'UPLINK-LIVE'}
+                                    </span>
+                                </div>
+                                <div className="flex gap-6 pointer-events-auto items-center bg-black/40 backdrop-blur-md border border-gray-800 rounded px-3 py-1">
+                                    <span className="text-[8px] text-rose-500 font-black flex items-center gap-2 uppercase tracking-widest"><div className="w-1 h-1 rounded-full bg-rose-500"/> Overbought</span>
+                                    <span className="text-[8px] text-emerald-500 font-black flex items-center gap-2 uppercase tracking-widest"><div className="w-1 h-1 rounded-full bg-emerald-500"/> Oversold</span>
+                                </div>
+                            </div>
+
+                            <div className="flex-1 w-full h-full pt-20">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <ComposedChart data={chartData} margin={{top:10, right:30, left:0, bottom:0}}>
+                                        <CartesianGrid stroke="#1e293b" vertical={false} strokeDasharray="3 3"/>
+                                        <XAxis dataKey="label" hide />
+                                        <YAxis domain={yDom} orientation="right" tick={{fill:'#4b5563', fontSize:9}} axisLine={false} tickFormatter={v=>v.toLocaleString()}/>
+                                        <Tooltip contentStyle={{backgroundColor:'#0A0B0E', border:'none', fontSize:'10px', fontFamily:'monospace'}} />
+                                        
+                                        <Area type="monotone" dataKey={d => d.spanA > d.spanB ? [d.spanA, d.spanB] : [d.spanB, d.spanB]} fill="#10b981" fillOpacity={0.15} stroke="none" />
+                                        <Area type="monotone" dataKey={d => d.spanB > d.spanA ? [d.spanA, d.spanB] : [d.spanA, d.spanA]} fill="#ef4444" fillOpacity={0.15} stroke="none" />
+                                        
+                                        <ReferenceLine y={curPrice} stroke="#FFD700" strokeDasharray="5 5" opacity={0.4} />
+                                        
+                                        <Line type="monotone" dataKey="close" stroke="#FFD700" strokeWidth={3} dot={false} animationDuration={0} isAnimationActive={false} />
+                                        <Line type="monotone" dataKey="tenkan" stroke="#60a5fa" strokeWidth={1} dot={false} opacity={0.6}/>
+                                        <Line type="monotone" dataKey="kijun" stroke="#c084fc" strokeWidth={1.5} dot={false} strokeShadow="0 0 10px #c084fc"/>
+                                        <Line type="monotone" dataKey="spanA" stroke="#10b981" strokeDasharray="3 3" dot={false} opacity={0.4}/>
+                                        <Line type="monotone" dataKey="spanB" stroke="#ef4444" strokeDasharray="3 3" dot={false} opacity={0.4}/>
+                                    </ComposedChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Footer */}
+                    <footer className="mt-4 py-4 border-t border-gray-800 flex flex-col lg:flex-row justify-between items-center gap-4 text-[9px] tracking-widest text-gray-500 uppercase font-black">
+                        <div className="flex flex-col lg:flex-row items-center gap-4 lg:gap-8">
+                            <div className="flex items-center gap-4">
+                                <span className="text-gray-700">© 2026 ENQOPAZYON ICHIMOKU</span>
+                                <span className="hidden sm:inline">|</span>
+                                <span className="hidden sm:inline text-gray-700">ALL RIGHTS RESERVED</span>
+                            </div>
+                            <div className="flex items-center gap-2 px-3 py-1 bg-white/5 rounded-lg border border-white/5 shadow-inner">
+                                <span className="text-gray-600">POWERED BY</span>
+                                <span className="text-gold font-sans font-bold tracking-normal italic">ሜሌክ ENQOPAZYON</span>
+                            </div>
+                        </div>
+                        <div className="bg-black/40 px-4 py-1.5 rounded-full border border-gray-800 flex items-center gap-4">
+                            <span className="text-emerald-500 flex items-center gap-2"><div className="w-1 h-1 bg-emerald-500 rounded-full animate-ping" />SYSTEM ONLINE</span>
+                            <span className="text-gray-800">|</span>
+                            <span className="font-mono text-gold whitespace-nowrap uppercase">{new Date().toLocaleTimeString()} UTC</span>
+                            <span className="text-white ml-2">v4.2.0</span>
+                        </div>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
